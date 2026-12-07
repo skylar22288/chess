@@ -432,11 +432,11 @@
         <section class="card game-card">
           <p class="eyebrow">Your chess coach</p>
           <h1>Play your real game.</h1>
-          <p class="game-description">Enter both sides’ moves here. When it’s your turn as White, ask the AI to choose and play a suggested move.</p>
+          <p class="game-description">Enter both sides’ moves from your real game. After each Black move, the AI shows a White move for one second, then plays it automatically.</p>
           <div class="button-row">
             <button id="new-game" class="action-button" type="button">New game</button>
             <button id="undo" class="action-button secondary" type="button" disabled>Undo</button>
-            <button id="hint" class="action-button secondary" type="button">AI: suggest my move</button>
+            <button id="hint" class="action-button secondary" type="button">Ask AI now</button>
           </div>
           <div id="hint-box" class="hint-box" aria-live="polite" hidden></div>
         </section>
@@ -448,7 +448,7 @@
 
         <section class="card tip-card">
           <span class="tip-icon" aria-hidden="true">✦</span>
-          <div class="tip-copy"><strong>Using the coach</strong>Enter your opponent’s Black move, then ask the AI for a White move. Undo if you want to try another.</div>
+          <div class="tip-copy"><strong>Using the coach</strong>Enter your opponent’s Black move. The AI automatically shows and plays a White reply. Use Undo to try another move.</div>
         </section>
       </aside>
     </div>
@@ -1005,7 +1005,9 @@
         const col = Number(square.dataset.col);
         const chosenMove = selectedMoves.find(move => move.toRow === row && move.toCol === col);
         if (chosenMove) {
-          commitMove(chosenMove);
+          const movingColor = state.turn;
+          const finished = commitMove(chosenMove);
+          if (!finished && movingColor === "b") scheduleAiMove();
           return;
         }
         const piece = state.board[row][col];
@@ -1022,7 +1024,7 @@
         refresh();
       }
 
-      function askForHint() {
+      function scheduleAiMove() {
         if (isThinking || gameOver || state.turn !== "w") return;
         const requestVersion = gameVersion;
         isThinking = true;
@@ -1048,15 +1050,31 @@
           const to = squareName(move.toRow, move.toCol);
           const notation = moveText(move, state);
           const piece = pieceName(state.board[move.fromRow][move.fromCol]);
-          commitMove(move);
           hintBox.hidden = false;
+          hintBox.dataset.from = from;
+          hintBox.dataset.to = to;
           hintBox.replaceChildren();
           const title = document.createElement("div");
           title.className = "hint-title";
           title.textContent = `AI recommends ${notation}`;
           const detail = document.createElement("span");
-          detail.textContent = `The ${piece} moved from ${from} to ${to}. Play this move in your real game.`;
+          detail.textContent = `Moving your ${piece} from ${from} to ${to} in one second.`;
           hintBox.append(title, detail);
+          renderBoard();
+          statusText.textContent = `AI recommends ${notation}; moving in one second.`;
+          window.setTimeout(() => {
+            if (requestVersion !== gameVersion || gameOver || state.turn !== "w") return;
+            isThinking = false;
+            commitMove(move);
+            hintBox.hidden = false;
+            hintBox.replaceChildren();
+            const playedTitle = document.createElement("div");
+            playedTitle.className = "hint-title";
+            playedTitle.textContent = `AI played ${notation}`;
+            const playedDetail = document.createElement("span");
+            playedDetail.textContent = `Play this White move on your real board, then enter Black’s reply.`;
+            hintBox.append(playedTitle, playedDetail);
+          }, 1000);
         }, 20);
       }
 
@@ -1093,7 +1111,7 @@
         refresh();
       });
       undoButton.addEventListener("click", undoTurn);
-      hintButton.addEventListener("click", askForHint);
+      hintButton.addEventListener("click", scheduleAiMove);
 
       state = newGameState();
       refresh();

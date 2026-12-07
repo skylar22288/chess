@@ -1,5 +1,5 @@
 # Quiet Square
 
-A self-contained chess website. Open `index.html` in a browser to play White
-against the computer, ask for a suggested move, start a new game, or undo a
-turn. No installation or external services are required.
+A self-contained chess coach. Enter both sides' moves from a real game, then
+ask the AI to choose and play a suggested White move on the board. Undo to try
+another move or start a new game. No installation is required.

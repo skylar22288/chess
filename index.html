@@ -402,7 +402,7 @@
         <div class="player-bar">
           <div class="player">
             <span class="avatar" aria-hidden="true">♟</span>
-            <div><div class="player-name">Computer</div><div class="player-caption">The other side</div></div>
+            <div><div class="player-name">Your opponent</div><div class="player-caption">Black · enter their moves</div></div>
           </div>
           <span id="black-turn" class="turn-indicator" aria-label="Not this player's turn"></span>
         </div>
@@ -414,7 +414,7 @@
         <div class="below-board">
           <div class="status" aria-live="polite">
             <span id="status-dot" class="status-dot"></span>
-            <span id="status-text">Your move. You're playing White.</span>
+            <span id="status-text">Your move as White. Enter each move from your real game.</span>
           </div>
           <span id="evaluation" class="player-caption" aria-label="Material balance"></span>
         </div>
@@ -422,7 +422,7 @@
         <div class="player-bar">
           <div class="player">
             <span class="avatar human" aria-hidden="true">♙</span>
-            <div><div class="player-name">You</div><div class="player-caption">White · moves first</div></div>
+            <div><div class="player-name">You</div><div class="player-caption">White · your side</div></div>
           </div>
           <span id="white-turn" class="turn-indicator active" aria-label="Your turn"></span>
         </div>
@@ -430,13 +430,13 @@
 
       <aside class="side-panel">
         <section class="card game-card">
-          <p class="eyebrow">Your game</p>
-          <h1>One move at a time.</h1>
-          <p class="game-description">Play as White against your computer. Tap a piece, then tap where it should go.</p>
+          <p class="eyebrow">Your chess coach</p>
+          <h1>Play your real game.</h1>
+          <p class="game-description">Enter both sides’ moves here. When it’s your turn as White, ask the AI to choose and play a suggested move.</p>
           <div class="button-row">
             <button id="new-game" class="action-button" type="button">New game</button>
             <button id="undo" class="action-button secondary" type="button" disabled>Undo</button>
-            <button id="hint" class="action-button secondary" type="button">Show a hint</button>
+            <button id="hint" class="action-button secondary" type="button">AI: suggest my move</button>
           </div>
           <div id="hint-box" class="hint-box" aria-live="polite" hidden></div>
         </section>
@@ -448,7 +448,7 @@
 
         <section class="card tip-card">
           <span class="tip-icon" aria-hidden="true">✦</span>
-          <div class="tip-copy"><strong>Need a nudge?</strong>Select “Show a hint” to see a suggested move for your position.</div>
+          <div class="tip-copy"><strong>Using the coach</strong>Enter your opponent’s Black move, then ask the AI for a White move. Undo if you want to try another.</div>
         </section>
       </aside>
     </div>
@@ -490,6 +490,7 @@
       let snapshots = [];
       let isThinking = false;
       let gameOver = false;
+      let gameVersion = 0;
 
       function newGameState() {
         return {
@@ -928,6 +929,7 @@
         const whiteToMove = state.turn === "w";
         document.getElementById("white-turn").classList.toggle("active", whiteToMove && !gameOver);
         document.getElementById("black-turn").classList.toggle("active", !whiteToMove && !gameOver);
+        hintButton.disabled = isThinking || gameOver || !whiteToMove;
         const material = evaluate(state);
         evaluation.textContent = `Material ${material > 0 ? "+" : ""}${(material / 100).toFixed(1)}`;
 
@@ -937,10 +939,18 @@
         }
         if (isThinking) {
           statusDot.className = "status-dot thinking";
-          statusText.textContent = "Computer is thinking…";
+          statusText.textContent = "AI is choosing a move for White…";
         } else {
           statusDot.className = "status-dot";
-          statusText.textContent = inCheck(state, "w") ? "Check! Find a safe move." : "Your move. You're playing White.";
+          if (inCheck(state, state.turn)) {
+            statusText.textContent = whiteToMove
+              ? "White is in check. Choose a safe move or ask the AI."
+              : "Black is in check. Enter your opponent’s reply.";
+          } else {
+            statusText.textContent = whiteToMove
+              ? "Your move as White. Choose a move or ask the AI."
+              : "Enter your opponent’s Black move on the board.";
+          }
         }
       }
 
@@ -955,7 +965,7 @@
         if (moves.length) return false;
         gameOver = true;
         if (inCheck(state, state.turn)) {
-          statusText.textContent = state.turn === "w" ? "Checkmate. Computer wins this round." : "Checkmate. You win!";
+          statusText.textContent = state.turn === "w" ? "Checkmate. Black wins." : "Checkmate. White wins.";
         } else {
           statusText.textContent = "Draw by stalemate.";
         }
@@ -990,16 +1000,16 @@
 
       function handleSquareClick(event) {
         const square = event.target.closest(".square");
-        if (!square || isThinking || gameOver || state.turn !== "w") return;
+        if (!square || isThinking || gameOver) return;
         const row = Number(square.dataset.row);
         const col = Number(square.dataset.col);
         const chosenMove = selectedMoves.find(move => move.toRow === row && move.toCol === col);
         if (chosenMove) {
-          if (!commitMove(chosenMove)) scheduleComputerMove();
+          commitMove(chosenMove);
           return;
         }
         const piece = state.board[row][col];
-        if (piece && colorOf(piece) === "w") {
+        if (piece && colorOf(piece) === state.turn) {
           selectedSquare = { row, col };
           selectedMoves = legalMoves(state).filter(move => move.fromRow === row && move.fromCol === col);
         } else {
@@ -1012,56 +1022,50 @@
         refresh();
       }
 
-      function scheduleComputerMove() {
-        isThinking = true;
-        refresh();
-        window.setTimeout(() => {
-          if (gameOver || state.turn !== "b") return;
-          const move = findBestMove(state, 3);
-          isThinking = false;
-          if (move) commitMove(move);
-          else finishIfNeeded();
-          refresh();
-        }, 120);
-      }
-
       function askForHint() {
         if (isThinking || gameOver || state.turn !== "w") return;
-        hintButton.disabled = true;
+        const requestVersion = gameVersion;
+        isThinking = true;
         hintBox.hidden = false;
-        hintBox.textContent = "Finding a move…";
+        hintBox.textContent = "AI is choosing a move…";
+        refresh();
         window.setTimeout(() => {
+          if (requestVersion !== gameVersion) return;
+          if (gameOver || state.turn !== "w") {
+            isThinking = false;
+            refresh();
+            return;
+          }
           const move = findBestMove(state, 3);
-          hintButton.disabled = false;
+          isThinking = false;
           if (!move) {
             hintBox.textContent = "There are no legal moves in this position.";
+            finishIfNeeded();
+            refresh();
             return;
           }
           const from = squareName(move.fromRow, move.fromCol);
           const to = squareName(move.toRow, move.toCol);
-          hintBox.dataset.from = from;
-          hintBox.dataset.to = to;
+          const notation = moveText(move, state);
+          const piece = pieceName(state.board[move.fromRow][move.fromCol]);
+          commitMove(move);
+          hintBox.hidden = false;
           hintBox.replaceChildren();
           const title = document.createElement("div");
           title.className = "hint-title";
-          title.textContent = `Try ${moveText(move, state)}`;
+          title.textContent = `AI recommends ${notation}`;
           const detail = document.createElement("span");
-          detail.textContent = `Move your ${pieceName(state.board[move.fromRow][move.fromCol])} from ${from} to ${to}.`;
+          detail.textContent = `The ${piece} moved from ${from} to ${to}. Play this move in your real game.`;
           hintBox.append(title, detail);
-          renderBoard();
         }, 20);
       }
 
       function undoTurn() {
         if (isThinking || !snapshots.length) return;
-        const turnsToUndo = state.turn === "b" ? 1 : Math.min(2, snapshots.length);
-        for (let i = 0; i < turnsToUndo; i++) {
-          const snapshot = snapshots.pop();
-          if (!snapshot) break;
-          state = snapshot.state;
-          history = snapshot.history;
-          previousMove = snapshot.previousMove;
-        }
+        const snapshot = snapshots.pop();
+        state = snapshot.state;
+        history = snapshot.history;
+        previousMove = snapshot.previousMove;
         gameOver = false;
         selectedSquare = null;
         selectedMoves = [];
@@ -1073,6 +1077,7 @@
 
       boardElement.addEventListener("click", handleSquareClick);
       document.getElementById("new-game").addEventListener("click", () => {
+        gameVersion += 1;
         state = newGameState();
         selectedSquare = null;
         selectedMoves = [];

@@ -423,7 +423,7 @@
         <div class="player-bar">
           <div class="player">
             <span id="opponent-avatar" class="avatar" aria-hidden="true">♟</span>
-            <div><div id="opponent-name" class="player-name">Your opponent</div><div id="opponent-caption" class="player-caption">Black · enter their moves</div></div>
+            <div><div id="opponent-name" class="player-name">Computer · 2000 Elo</div><div id="opponent-caption" class="player-caption">Black · enter their moves</div></div>
           </div>
           <span id="black-turn" class="turn-indicator" aria-label="Not this player's turn"></span>
         </div>
@@ -495,6 +495,9 @@
       ];
       const FILES = "abcdefgh";
       const VALUES = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 0 };
+      const AI_TARGET_ELO = 2000;
+      let searchNodes = 0;
+      let searchLimit = 80000;
       const GLYPHS = { K: "♔", Q: "♕", R: "♖", B: "♗", N: "♘", P: "♙", k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
       const KNIGHT_STEPS = [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
       const KING_STEPS = [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]];
@@ -804,6 +807,8 @@
 
       function evaluate(position) {
         let score = 0;
+        const pawnFiles = { w: Array(8).fill(0), b: Array(8).fill(0) };
+        const pieceCounts = { w: { n: 0, b: 0, r: 0, q: 0 }, b: { n: 0, b: 0, r: 0, q: 0 } };
         for (let row = 0; row < 8; row++) {
           for (let col = 0; col < 8; col++) {
             const piece = position.board[row][col];
@@ -816,21 +821,53 @@
             if (type === "p") value += advance * 7 + center * 2;
             else if (type === "n" || type === "b") value += center * 9;
             else if (type === "q") value += center * 3;
+            else if (type === "r") value += advance > 3 ? 12 : 0;
+            if (type === "p") pawnFiles[color][col]++;
+            if (pieceCounts[color][type] !== undefined) pieceCounts[color][type]++;
             score += color === "w" ? value : -value;
           }
+        }
+
+        for (const color of ["w", "b"]) {
+          const sign = color === "w" ? 1 : -1;
+          for (let col = 0; col < 8; col++) {
+            const count = pawnFiles[color][col];
+            if (count > 1) score -= sign * (count - 1) * 18;
+            if (count === 1) {
+              const adjacent = pawnFiles[color][col - 1] + pawnFiles[color][col + 1];
+              if (!adjacent) score -= sign * 12;
+              const pawnRow = position.board.findIndex(row => row[col] === (color === "w" ? "P" : "p"));
+              if (pawnRow >= 0) {
+                const advance = color === "w" ? 6 - pawnRow : pawnRow - 1;
+                if (advance >= 4) score += sign * advance * 8;
+              }
+            }
+          }
+          if (pieceCounts[color].b >= 2) score += sign * 35;
+        }
+
+        for (const color of ["w", "b"]) {
+          const king = findKing(position, color);
+          if (!king) continue;
+          const sign = color === "w" ? 1 : -1;
+          if (inCheck(position, color)) score -= sign * 45;
         }
         return score;
       }
 
       function minimax(position, depth, alpha, beta, ply, perspective) {
+        searchNodes++;
+        if (searchNodes >= searchLimit) {
+          const score = evaluate(position);
+          return perspective === "w" ? score : -score;
+        }
         const moves = legalMoves(position);
         if (moves.length === 0) {
           if (!inCheck(position, position.turn)) return 0;
           return position.turn === perspective ? -100000 + ply : 100000 - ply;
         }
         if (depth === 0) {
-          const score = evaluate(position);
-          return perspective === "w" ? score : -score;
+          return quiescence(position, alpha, beta, ply, perspective, 2);
         }
 
         const maximizing = position.turn === perspective;
@@ -851,24 +888,66 @@
         return best;
       }
 
-      function findBestMove(position, depth, perspective) {
-        const moves = orderedMoves(position, legalMoves(position));
-        if (!moves.length) return null;
-        const maximizing = position.turn === perspective;
-        let bestScore = maximizing ? -Infinity : Infinity;
-        let bestMove = moves[0];
-        let alpha = -Infinity;
-        let beta = Infinity;
-        for (const move of moves) {
+      function quiescence(position, alpha, beta, ply, perspective, depth) {
+        searchNodes++;
+        if (searchNodes >= searchLimit) {
+          const score = evaluate(position);
+          return perspective === "w" ? score : -score;
+        }
+        const standPatWhite = evaluate(position);
+        let standPat = perspective === "w" ? standPatWhite : -standPatWhite;
+        if (depth === 0) return standPat;
+
+        const inCheckNow = inCheck(position, position.turn);
+        if (inCheckNow) {
+          return minimax(position, 1, alpha, beta, ply, perspective);
+        }
+        if (standPat >= beta) return beta;
+        if (standPat > alpha) alpha = standPat;
+
+        const tacticalMoves = orderedMoves(position, legalMoves(position)).filter(move => {
+          const target = move.enPassant
+            ? position.board[move.fromRow][move.toCol]
+            : position.board[move.toRow][move.toCol];
+          return Boolean(target) || Boolean(move.promotion);
+        });
+        for (const move of tacticalMoves) {
           const next = cloneState(position);
           applyMove(next, move);
-          const score = minimax(next, depth - 1, alpha, beta, 1, perspective);
-          if ((maximizing && score > bestScore) || (!maximizing && score < bestScore)) {
-            bestScore = score;
-            bestMove = move;
+          const score = quiescence(next, alpha, beta, ply + 1, perspective, depth - 1);
+          if (score >= beta) return beta;
+          if (score > alpha) alpha = score;
+        }
+        return alpha;
+      }
+
+      function findBestMove(position, depth, perspective) {
+        const rootMoves = orderedMoves(position, legalMoves(position));
+        if (!rootMoves.length) return null;
+        searchNodes = 0;
+        searchLimit = 80000;
+        let bestMove = rootMoves[0];
+
+        for (let currentDepth = 1; currentDepth <= depth; currentDepth++) {
+          if (searchNodes >= searchLimit) break;
+          const maximizing = position.turn === perspective;
+          let bestScore = maximizing ? -Infinity : Infinity;
+          let iterationMove = bestMove;
+          let alpha = -Infinity;
+          let beta = Infinity;
+          for (const move of orderedMoves(position, rootMoves.slice())) {
+            const next = cloneState(position);
+            applyMove(next, move);
+            const score = minimax(next, currentDepth - 1, alpha, beta, 1, perspective);
+            if ((maximizing && score > bestScore) || (!maximizing && score < bestScore)) {
+              bestScore = score;
+              iterationMove = move;
+            }
+            if (maximizing) alpha = Math.max(alpha, bestScore);
+            else beta = Math.min(beta, bestScore);
+            if (searchNodes >= searchLimit) break;
           }
-          if (maximizing) alpha = Math.max(alpha, bestScore);
-          else beta = Math.min(beta, bestScore);
+          if (searchNodes < searchLimit) bestMove = iterationMove;
         }
         return bestMove;
       }
@@ -939,6 +1018,7 @@
 
       function renderPlayers() {
         const opponentColor = playerColor === "w" ? "b" : "w";
+        document.getElementById("opponent-name").textContent = `Computer · ${AI_TARGET_ELO} Elo`;
         document.getElementById("player-caption").textContent = `${colorName(playerColor)} · your side`;
         document.getElementById("opponent-caption").textContent = `${colorName(opponentColor)} · enter their moves`;
         document.getElementById("player-avatar").textContent = GLYPHS[playerColor === "w" ? "P" : "p"];
@@ -992,7 +1072,7 @@
         }
         if (isThinking) {
           statusDot.className = "status-dot thinking";
-          statusText.textContent = `AI is choosing a move for ${colorName(playerColor)}…`;
+          statusText.textContent = `2000 Elo AI is choosing a move for ${colorName(playerColor)}…`;
         } else {
           statusDot.className = "status-dot";
           if (inCheck(state, state.turn)) {
@@ -1093,7 +1173,7 @@
             refresh();
             return;
           }
-          const move = findBestMove(state, 3, playerColor);
+          const move = findBestMove(state, 4, playerColor);
           if (!move) {
             isThinking = false;
             hintBox.textContent = "There are no legal moves in this position.";

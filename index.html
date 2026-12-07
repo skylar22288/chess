@@ -283,6 +283,27 @@
       font-size: 13px;
     }
 
+    .side-choice {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 0 0 12px;
+      color: #d6ddd4;
+      font-size: 13px;
+      font-weight: 650;
+    }
+
+    .side-select {
+      min-width: 108px;
+      padding: 7px 9px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: var(--panel-soft);
+      color: var(--text);
+      font: inherit;
+    }
+
     .button-row { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
 
     .action-button {
@@ -401,8 +422,8 @@
       <section class="game-column" aria-label="Chess game">
         <div class="player-bar">
           <div class="player">
-            <span class="avatar" aria-hidden="true">♟</span>
-            <div><div class="player-name">Your opponent</div><div class="player-caption">Black · enter their moves</div></div>
+            <span id="opponent-avatar" class="avatar" aria-hidden="true">♟</span>
+            <div><div id="opponent-name" class="player-name">Your opponent</div><div id="opponent-caption" class="player-caption">Black · enter their moves</div></div>
           </div>
           <span id="black-turn" class="turn-indicator" aria-label="Not this player's turn"></span>
         </div>
@@ -421,8 +442,8 @@
 
         <div class="player-bar">
           <div class="player">
-            <span class="avatar human" aria-hidden="true">♙</span>
-            <div><div class="player-name">You</div><div class="player-caption">White · your side</div></div>
+            <span id="player-avatar" class="avatar human" aria-hidden="true">♙</span>
+            <div><div class="player-name">You</div><div id="player-caption" class="player-caption">White · your side</div></div>
           </div>
           <span id="white-turn" class="turn-indicator active" aria-label="Your turn"></span>
         </div>
@@ -432,7 +453,14 @@
         <section class="card game-card">
           <p class="eyebrow">Your chess coach</p>
           <h1>Play your real game.</h1>
-          <p class="game-description">Enter both sides’ moves from your real game. After each Black move, the AI shows a White move for one second, then plays it automatically.</p>
+          <p class="game-description">Choose your color and enter your opponent’s moves. The AI previews and plays a suggested move for you.</p>
+          <label class="side-choice" for="player-color">
+            <span>I’m playing</span>
+            <select id="player-color" class="side-select">
+              <option value="w">White</option>
+              <option value="b">Black</option>
+            </select>
+          </label>
           <div class="button-row">
             <button id="new-game" class="action-button" type="button">New game</button>
             <button id="undo" class="action-button secondary" type="button" disabled>Undo</button>
@@ -448,7 +476,7 @@
 
         <section class="card tip-card">
           <span class="tip-icon" aria-hidden="true">✦</span>
-          <div class="tip-copy"><strong>Using the coach</strong>Enter your opponent’s Black move. The AI automatically shows and plays a White reply. Use Undo to try another move.</div>
+          <div class="tip-copy"><strong>Using the coach</strong>Enter your opponent’s move. The AI automatically shows and plays a move for your chosen color. Use Undo to try another move.</div>
         </section>
       </aside>
     </div>
@@ -482,7 +510,9 @@
       const undoButton = document.getElementById("undo");
       const hintButton = document.getElementById("hint");
       const hintBox = document.getElementById("hint-box");
+      const playerColorSelect = document.getElementById("player-color");
       let state;
+      let playerColor = "w";
       let selectedSquare = null;
       let selectedMoves = [];
       let previousMove = null;
@@ -516,6 +546,10 @@
 
       function colorOf(piece) {
         return piece ? (piece === piece.toUpperCase() ? "w" : "b") : null;
+      }
+
+      function colorName(color) {
+        return color === "w" ? "White" : "Black";
       }
 
       function inside(row, col) {
@@ -788,20 +822,23 @@
         return score;
       }
 
-      function minimax(position, depth, alpha, beta, ply) {
+      function minimax(position, depth, alpha, beta, ply, perspective) {
         const moves = legalMoves(position);
         if (moves.length === 0) {
           if (!inCheck(position, position.turn)) return 0;
-          return position.turn === "w" ? -100000 + ply : 100000 - ply;
+          return position.turn === perspective ? -100000 + ply : 100000 - ply;
         }
-        if (depth === 0) return evaluate(position);
+        if (depth === 0) {
+          const score = evaluate(position);
+          return perspective === "w" ? score : -score;
+        }
 
-        const maximizing = position.turn === "w";
+        const maximizing = position.turn === perspective;
         let best = maximizing ? -Infinity : Infinity;
         for (const move of orderedMoves(position, moves)) {
           const next = cloneState(position);
           applyMove(next, move);
-          const score = minimax(next, depth - 1, alpha, beta, ply + 1);
+          const score = minimax(next, depth - 1, alpha, beta, ply + 1, perspective);
           if (maximizing) {
             best = Math.max(best, score);
             alpha = Math.max(alpha, best);
@@ -814,10 +851,10 @@
         return best;
       }
 
-      function findBestMove(position, depth) {
+      function findBestMove(position, depth, perspective) {
         const moves = orderedMoves(position, legalMoves(position));
         if (!moves.length) return null;
-        const maximizing = position.turn === "w";
+        const maximizing = position.turn === perspective;
         let bestScore = maximizing ? -Infinity : Infinity;
         let bestMove = moves[0];
         let alpha = -Infinity;
@@ -825,7 +862,7 @@
         for (const move of moves) {
           const next = cloneState(position);
           applyMove(next, move);
-          const score = minimax(next, depth - 1, alpha, beta, 1);
+          const score = minimax(next, depth - 1, alpha, beta, 1, perspective);
           if ((maximizing && score > bestScore) || (!maximizing && score < bestScore)) {
             bestScore = score;
             bestMove = move;
@@ -843,8 +880,10 @@
           ? { from: squareFromName(hintBox.dataset.from), to: squareFromName(hintBox.dataset.to) }
           : null;
 
-        for (let row = 0; row < 8; row++) {
-          for (let col = 0; col < 8; col++) {
+        for (let displayRow = 0; displayRow < 8; displayRow++) {
+          const row = playerColor === "w" ? displayRow : 7 - displayRow;
+          for (let displayCol = 0; displayCol < 8; displayCol++) {
+            const col = playerColor === "w" ? displayCol : 7 - displayCol;
             const square = document.createElement("button");
             square.type = "button";
             square.className = `square ${(row + col) % 2 === 0 ? "light" : "dark"}`;
@@ -876,13 +915,13 @@
               pieceElement.textContent = GLYPHS[piece];
               square.append(pieceElement);
             }
-            if (col === 0) {
+            if (displayCol === 0) {
               const rank = document.createElement("span");
               rank.className = "coordinate rank";
               rank.textContent = String(8 - row);
               square.append(rank);
             }
-            if (row === 7) {
+            if (displayRow === 7) {
               const file = document.createElement("span");
               file.className = "coordinate file";
               file.textContent = FILES[col];
@@ -896,6 +935,14 @@
 
       function pieceName(piece) {
         return ({ p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen", k: "king" })[piece.toLowerCase()];
+      }
+
+      function renderPlayers() {
+        const opponentColor = playerColor === "w" ? "b" : "w";
+        document.getElementById("player-caption").textContent = `${colorName(playerColor)} · your side`;
+        document.getElementById("opponent-caption").textContent = `${colorName(opponentColor)} · enter their moves`;
+        document.getElementById("player-avatar").textContent = GLYPHS[playerColor === "w" ? "P" : "p"];
+        document.getElementById("opponent-avatar").textContent = GLYPHS[opponentColor === "w" ? "P" : "p"];
       }
 
       function renderMoves() {
@@ -927,9 +974,15 @@
 
       function renderStatus() {
         const whiteToMove = state.turn === "w";
-        document.getElementById("white-turn").classList.toggle("active", whiteToMove && !gameOver);
-        document.getElementById("black-turn").classList.toggle("active", !whiteToMove && !gameOver);
-        hintButton.disabled = isThinking || gameOver || !whiteToMove;
+        const yourTurn = state.turn === playerColor;
+        const opponentColor = playerColor === "w" ? "b" : "w";
+        const whiteIndicator = document.getElementById("white-turn");
+        const blackIndicator = document.getElementById("black-turn");
+        whiteIndicator.classList.toggle("active", whiteToMove && !gameOver);
+        blackIndicator.classList.toggle("active", !whiteToMove && !gameOver);
+        whiteIndicator.setAttribute("aria-label", whiteToMove ? "White to move" : "White is not to move");
+        blackIndicator.setAttribute("aria-label", whiteToMove ? "Black is not to move" : "Black to move");
+        hintButton.disabled = isThinking || gameOver || !yourTurn;
         const material = evaluate(state);
         evaluation.textContent = `Material ${material > 0 ? "+" : ""}${(material / 100).toFixed(1)}`;
 
@@ -939,22 +992,23 @@
         }
         if (isThinking) {
           statusDot.className = "status-dot thinking";
-          statusText.textContent = "AI is choosing a move for White…";
+          statusText.textContent = `AI is choosing a move for ${colorName(playerColor)}…`;
         } else {
           statusDot.className = "status-dot";
           if (inCheck(state, state.turn)) {
-            statusText.textContent = whiteToMove
-              ? "White is in check. Choose a safe move or ask the AI."
-              : "Black is in check. Enter your opponent’s reply.";
+            statusText.textContent = yourTurn
+              ? `Your ${colorName(playerColor)} king is in check. The AI will find a safe move.`
+              : `Your opponent’s ${colorName(opponentColor)} king is in check. Enter their reply.`;
           } else {
-            statusText.textContent = whiteToMove
-              ? "Your move as White. Choose a move or ask the AI."
-              : "Enter your opponent’s Black move on the board.";
+            statusText.textContent = yourTurn
+              ? `Your move as ${colorName(playerColor)}. Enter it here or ask the AI.`
+              : `Enter your opponent’s ${colorName(opponentColor)} move on the board.`;
           }
         }
       }
 
       function refresh() {
+        renderPlayers();
         renderBoard();
         renderMoves();
         renderStatus();
@@ -965,7 +1019,7 @@
         if (moves.length) return false;
         gameOver = true;
         if (inCheck(state, state.turn)) {
-          statusText.textContent = state.turn === "w" ? "Checkmate. Black wins." : "Checkmate. White wins.";
+          statusText.textContent = state.turn === playerColor ? "Checkmate. Your opponent wins." : "Checkmate. You win!";
         } else {
           statusText.textContent = "Draw by stalemate.";
         }
@@ -1007,7 +1061,7 @@
         if (chosenMove) {
           const movingColor = state.turn;
           const finished = commitMove(chosenMove);
-          if (!finished && movingColor === "b") scheduleAiMove();
+          if (!finished && movingColor !== playerColor) scheduleAiMove();
           return;
         }
         const piece = state.board[row][col];
@@ -1025,22 +1079,23 @@
       }
 
       function scheduleAiMove() {
-        if (isThinking || gameOver || state.turn !== "w") return;
+        if (isThinking || gameOver || state.turn !== playerColor) return;
         const requestVersion = gameVersion;
+        const opponentColor = playerColor === "w" ? "b" : "w";
         isThinking = true;
         hintBox.hidden = false;
         hintBox.textContent = "AI is choosing a move…";
         refresh();
         window.setTimeout(() => {
           if (requestVersion !== gameVersion) return;
-          if (gameOver || state.turn !== "w") {
+          if (gameOver || state.turn !== playerColor) {
             isThinking = false;
             refresh();
             return;
           }
-          const move = findBestMove(state, 3);
-          isThinking = false;
+          const move = findBestMove(state, 3, playerColor);
           if (!move) {
+            isThinking = false;
             hintBox.textContent = "There are no legal moves in this position.";
             finishIfNeeded();
             refresh();
@@ -1063,7 +1118,7 @@
           renderBoard();
           statusText.textContent = `AI recommends ${notation}; moving in one second.`;
           window.setTimeout(() => {
-            if (requestVersion !== gameVersion || gameOver || state.turn !== "w") return;
+            if (requestVersion !== gameVersion || gameOver || state.turn !== playerColor) return;
             isThinking = false;
             commitMove(move);
             hintBox.hidden = false;
@@ -1072,7 +1127,7 @@
             playedTitle.className = "hint-title";
             playedTitle.textContent = `AI played ${notation}`;
             const playedDetail = document.createElement("span");
-            playedDetail.textContent = `Play this White move on your real board, then enter Black’s reply.`;
+            playedDetail.textContent = `Play this ${colorName(playerColor)} move on your real board, then enter ${colorName(opponentColor)}’s reply.`;
             hintBox.append(playedTitle, playedDetail);
           }, 1000);
         }, 20);
@@ -1094,7 +1149,7 @@
       }
 
       boardElement.addEventListener("click", handleSquareClick);
-      document.getElementById("new-game").addEventListener("click", () => {
+      function resetGame() {
         gameVersion += 1;
         state = newGameState();
         selectedSquare = null;
@@ -1109,6 +1164,12 @@
         delete hintBox.dataset.from;
         delete hintBox.dataset.to;
         refresh();
+      }
+
+      document.getElementById("new-game").addEventListener("click", resetGame);
+      playerColorSelect.addEventListener("change", () => {
+        playerColor = playerColorSelect.value;
+        resetGame();
       });
       undoButton.addEventListener("click", undoTurn);
       hintButton.addEventListener("click", scheduleAiMove);
